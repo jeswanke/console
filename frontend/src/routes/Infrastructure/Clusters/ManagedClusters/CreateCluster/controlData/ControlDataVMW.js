@@ -188,6 +188,7 @@ export const getControlDataVMW = (
         {
           id: 'masterPool',
           type: 'section',
+          summary: true,
           collapsable: true,
           collapsed: true,
           subtitle: t('creation.ocp.node.controlplane.pool.title'),
@@ -247,6 +248,7 @@ export const getControlDataVMW = (
         {
           id: 'workerPool',
           type: 'section',
+          summary: true,
           collapsable: true,
           collapsed: true,
           subtitle: getWorkerName,

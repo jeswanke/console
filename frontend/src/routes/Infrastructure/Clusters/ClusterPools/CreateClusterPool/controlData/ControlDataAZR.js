@@ -580,6 +580,7 @@ export const getControlDataAZR = (t, handleModalToggle, includeAutomation = true
         {
           id: 'masterPool',
           type: 'section',
+          summary: true,
           collapsable: true,
           collapsed: true,
           subtitle: t('creation.ocp.node.controlplane.pool.title'),
@@ -630,6 +631,7 @@ export const getControlDataAZR = (t, handleModalToggle, includeAutomation = true
         {
           id: 'workerPool',
           type: 'section',
+          summary: true,
           collapsable: true,
           collapsed: true,
           subtitle: getWorkerName,

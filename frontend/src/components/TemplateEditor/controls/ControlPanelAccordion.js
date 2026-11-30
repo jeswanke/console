@@ -4,7 +4,7 @@
 import React from 'react'
 import classNames from 'classnames'
 import PropTypes from 'prop-types'
-import { ExpandableSectionToggle, Flex, FlexItem, Popover } from '@patternfly/react-core'
+import { Badge, ExpandableSectionToggle, Flex, FlexItem, Popover } from '@patternfly/react-core'
 import HelpIcon from '@patternfly/react-icons/dist/js/icons/help-icon'
 import get from 'lodash/get'
 
@@ -68,6 +68,46 @@ class ControlPanelAccordion extends React.Component {
     this.syncSectionExpanded(isExpanded)
   }
 
+  // Optional collapsed-header summary. Returns an array of short strings,
+  // one per summarized control, or [] when the control opts out.
+  getSummary(content = [], summary = []) {
+    content.forEach(({ id, type, active, available, initeditvalue, hidden }) => {
+      if (hidden) {
+        return
+      }
+      switch (type) {
+        case 'checkbox':
+          summary.push(available?.[active ? 1 : 0] ?? (active ? 'true' : 'false'))
+          break
+        case 'number':
+          summary.push(`${active}`)
+          break
+        case 'table':
+          summary.push(`${(active || []).length}`)
+          break
+        case 'labels':
+          ;(active || []).forEach(({ key, value }) => summary.push(`${key}=${value}`))
+          break
+        default: {
+          let value = active ?? initeditvalue
+          if (Array.isArray(value)) {
+            value = value.join(', ')
+          }
+          if (typeof value === 'string' && value.length) {
+            // mask secrets / ssh keys, truncate long values
+            if (/password|secret|ssh/i.test(id)) {
+              value = '****'
+            } else if (value.length > 24) {
+              value = `${value.substring(0, 24)}…`
+            }
+            summary.push(value)
+          }
+        }
+      }
+    })
+    return summary
+  }
+
   render() {
     const { controlId, i18n, control, controlData } = this.props
     const { tooltip, note, overline, collapsable, techPreview, titleWeight, headerAction } = control
@@ -124,6 +164,21 @@ class ControlPanelAccordion extends React.Component {
       </div>
     )
 
+    // Build optional summary badges only when the control provides summary
+    // content and the section is collapsed.
+    const summaryItems = !isExpanded && control.summary ? this.getSummary(control.content, []) : []
+    const summaryBadges = summaryItems.length > 0 && (
+      <FlexItem>
+        <Flex spaceItems={{ default: 'spaceItemsXs' }} flexWrap={{ default: 'wrap' }}>
+          {summaryItems.map((text, i) => (
+            <FlexItem key={`${toggleId}-summary-${i}`}>
+              <Badge isRead>{text}</Badge>
+            </FlexItem>
+          ))}
+        </Flex>
+      </FlexItem>
+    )
+
     const titleContent = label && collapsable && (
       <div className={mainTitleClasses}>
         <Flex alignItems={{ default: 'alignItemsCenter' }} spaceItems={{ default: 'spaceItemsSm' }}>
@@ -140,6 +195,7 @@ class ControlPanelAccordion extends React.Component {
               </span>
             </ExpandableSectionToggle>
           </FlexItem>
+          {summaryBadges}
           {helpPopover && <FlexItem>{helpPopover}</FlexItem>}
         </Flex>
       </div>
@@ -191,7 +247,6 @@ class ControlPanelAccordion extends React.Component {
       </React.Fragment>
     )
   }
-
 }
 
 export default ControlPanelAccordion

@@ -556,6 +556,7 @@ export const networkingControlData = (t) => {
         {
           id: 'networkGroup',
           type: 'section',
+          summary: true,
           collapsable: true,
           subtitle: numberedControlNameFunction((i18n, num) => i18n('creation.ocp.node.network.title', num)),
           info: t('creation.ocp.node.network.info'),

@@ -741,6 +741,7 @@ const awsPrivateControlData = (t) => {
         {
           id: 'subnetSection',
           type: 'section',
+          summary: true,
           collapsable: true,
           collapsed: true,
           subtitle: t('creation.aws.subnet.subtitle'),
@@ -773,6 +774,7 @@ const awsPrivateControlData = (t) => {
         {
           id: 'serviceEndpoint',
           type: 'section',
+          summary: true,
           collapsable: true,
           collapsed: true,
           subtitle: t('creation.aws.serviceEndpoint.subtitle'),
@@ -932,6 +934,7 @@ export const getControlDataAWS = (
         {
           id: 'masterPool',
           type: 'section',
+          summary: true,
           collapsable: true,
           collapsed: true,
           subtitle: t('creation.ocp.node.controlplane.pool.title'),
@@ -995,6 +998,7 @@ export const getControlDataAWS = (
         {
           id: 'workerPool',
           type: 'section',
+          summary: true,
           collapsable: true,
           collapsed: true,
           subtitle: getWorkerName,

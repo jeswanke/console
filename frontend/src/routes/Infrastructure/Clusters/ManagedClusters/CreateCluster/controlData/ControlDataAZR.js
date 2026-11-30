@@ -588,6 +588,7 @@ export const getControlDataAZR = (
         {
           id: 'masterPool',
           type: 'section',
+          summary: true,
           collapsable: true,
           collapsed: true,
           subtitle: t('creation.ocp.node.controlplane.pool.title'),
@@ -638,6 +639,7 @@ export const getControlDataAZR = (
         {
           id: 'workerPool',
           type: 'section',
+          summary: true,
           collapsable: true,
           collapsed: true,
           subtitle: getWorkerName,

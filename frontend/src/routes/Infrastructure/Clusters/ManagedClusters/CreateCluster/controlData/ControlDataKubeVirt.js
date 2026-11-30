@@ -230,6 +230,7 @@ export const getControlDataKubeVirt = (
         {
           id: 'nodepoolsGroup',
           type: 'section',
+          summary: true,
           collapsable: true,
           subtitle: numberedControlNameFunction((i18n, num) => i18n('creation.ocp.node.pool.title', num)),
         },
@@ -280,6 +281,7 @@ export const getControlDataKubeVirt = (
         {
           id: 'rootVolumeSection',
           type: 'section',
+          summary: true,
           collapsable: true,
           collapsed: true,
           title: t('Root volume option'),
@@ -318,6 +320,7 @@ export const getControlDataKubeVirt = (
         {
           id: 'networkingOptionsSection',
           type: 'section',
+          summary: true,
           collapsable: true,
           collapsed: true,
           title: t('Networking options'),
@@ -380,6 +383,7 @@ export const getControlDataKubeVirt = (
         {
           id: 'storageMappingGroup',
           type: 'section',
+          summary: true,
           collapsable: true,
           subtitle: numberedControlNameFunction((i18n, num) => i18n('Storage class mapping {{num}}', { num })),
         },
@@ -433,6 +437,7 @@ export const getControlDataKubeVirt = (
         {
           id: 'snapshotMappingGroup',
           type: 'section',
+          summary: true,
           collapsable: true,
           subtitle: numberedControlNameFunction((i18n, num) => i18n('Volume snapshot class mapping {{num}}', { num })),
         },
