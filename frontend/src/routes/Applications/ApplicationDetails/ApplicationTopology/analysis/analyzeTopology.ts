@@ -31,14 +31,15 @@ export const analyzeTopology = async (
   t: TFunction,
   placements: Placement[] = [],
   hubClusterName = '',
-  secrets: Secret[] = []
+  secrets: Secret[] = [],
+  isFirstAnalysis = true
 ): Promise<TopologyAlert[]> => {
   const alerts: TopologyAlert[] = []
 
   const appSet = nodes.find((node) => node.type === 'applicationset')
 
   if (appSet) {
-    await analyzeTopologyAppSet(appSet, nodes, alerts, t, placements, hubClusterName, secrets)
+    await analyzeTopologyAppSet(appSet, nodes, alerts, t, placements, hubClusterName, secrets, isFirstAnalysis)
   }
 
   return alerts

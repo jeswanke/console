@@ -16,6 +16,11 @@ jest.mock('../../../../../resources/utils/fleet-resource-request', () => ({
   fleetResourceRequest: jest.fn(() => Promise.resolve({ errorMessage: 'not available' })),
 }))
 
+const analyzeTopologyRepositoryMock = jest.fn()
+jest.mock('./analyzeTopologyRepository', () => ({
+  analyzeTopologyRepository: (node: TopologyNode, ...rest: unknown[]) => analyzeTopologyRepositoryMock(node, ...rest),
+}))
+
 describe('analyzeTopologyAppSet', () => {
   it('handles placement errors first and suppresses later application analysis', async () => {
     const alerts: TopologyAlert[] = []
@@ -209,5 +214,49 @@ describe('analyzeTopologyAppSet', () => {
     await analyzeTopologyAppSet(appSet, [appSet], alerts, t, placements, 'local-cluster')
 
     expect(alerts.some((alert) => alert.title === 'Placement Missing')).toBe(false)
+  })
+
+  describe('repository spinner guard', () => {
+    const createGitNode = (): TopologyNode => ({
+      name: 'repo',
+      namespace: NAMESPACE,
+      type: 'git',
+      specs: {},
+    })
+
+    beforeEach(() => {
+      analyzeTopologyRepositoryMock.mockReset()
+      analyzeTopologyRepositoryMock.mockResolvedValue([])
+    })
+
+    it('sets the git node pulse to spinner during the first analysis', async () => {
+      let pulseAtCallTime: unknown
+      analyzeTopologyRepositoryMock.mockImplementation((node: TopologyNode) => {
+        pulseAtCallTime = node.specs.pulse
+        return Promise.resolve([])
+      })
+      const appSet = createAppSetNode()
+      const placement = createPlacementNode()
+      const gitNode = createGitNode()
+
+      await analyzeTopologyAppSet(appSet, [appSet, placement, gitNode], [], t, [], 'local-cluster')
+
+      expect(pulseAtCallTime).toBe('spinner')
+    })
+
+    it('leaves the git node pulse as-is on subsequent analyses', async () => {
+      let pulseAtCallTime: unknown
+      analyzeTopologyRepositoryMock.mockImplementation((node: TopologyNode) => {
+        pulseAtCallTime = node.specs.pulse
+        return Promise.resolve([])
+      })
+      const appSet = createAppSetNode()
+      const placement = createPlacementNode()
+      const gitNode = createGitNode()
+
+      await analyzeTopologyAppSet(appSet, [appSet, placement, gitNode], [], t, [], 'local-cluster', [], false)
+
+      expect(pulseAtCallTime).not.toBe('spinner')
+    })
   })
 })

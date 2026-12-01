@@ -183,12 +183,20 @@ export const getDiagramElements = (
   canUpdateStatuses: boolean,
   t: Translator,
   placements: Placement[] = [],
-  secrets: Secret[] = []
+  secrets: Secret[] = [],
+  isFirstAnalysis = true
 ): GetDiagramElementsResult => {
   const diagramElements = buildDiagramElements(topology, resourceStatuses, canUpdateStatuses, t)
 
   const alertsPromise = resourceStatuses
-    ? analyzeTopology(diagramElements.nodes, t, placements, (topology.hubClusterName as string) ?? '', secrets)
+    ? analyzeTopology(
+        diagramElements.nodes,
+        t,
+        placements,
+        (topology.hubClusterName as string) ?? '',
+        secrets,
+        isFirstAnalysis
+      )
     : undefined
 
   return { diagramElements, alertsPromise }

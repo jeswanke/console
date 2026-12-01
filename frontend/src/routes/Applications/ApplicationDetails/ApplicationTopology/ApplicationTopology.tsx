@@ -181,7 +181,8 @@ export function ApplicationTopologyPageContent() {
       canUpdateStatuses,
       t,
       placements,
-      secrets
+      secrets,
+      !hasShownAnalyzingAlertRef.current
     )
 
     if (isCancelled) {

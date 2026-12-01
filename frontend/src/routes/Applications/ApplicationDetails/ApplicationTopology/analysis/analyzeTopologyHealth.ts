@@ -179,7 +179,8 @@ export const hasOnlyProgressingSyncAlerts = (syncAlerts: SyncAlertEntry[]): bool
  * Creates consolidated health/sync alerts for unhealthy ApplicationSet resources.
  *
  * The Topology Alerts Progressing overlay (`specs.isCreatingProgressing`) shows while:
- * 1. `specs.appSetApps` is still empty, or
+ * 1. `specs.appSetApps` is still empty and the ApplicationSet is still being created
+ *    (`specs.isCreating`), or
  * 2. every sync issue is Progressing-only (expected during rollout), or
  * 3. within `APP_SET_APPS_SYNC_GRACE_PERIOD_MS` of apps first appearing, there is a bad-sync
  *    issue and/or resources have not yet deployed to all ApplicationSet clusters.
@@ -195,14 +196,18 @@ export const createSuggestsHealth = (
   const { syncAlerts, appsetClusters, isAppSetPullModel, unhealthyClusterSet } = health
   const appSetApps = (appSet.specs.appSetApps as unknown[] | undefined) ?? []
   const hasApps = appSetApps.length !== 0
+  const isCreating = Boolean(appSet.specs.isCreating)
   const appsFirstSeenAt = appSet.specs.appSetAppsFirstSeenAt as number | undefined
   const hasBadSync = syncAlerts.length > 0
   const hasIncompleteDeployments = unhealthyClusterSet.size > 0
   const withinAppsGracePeriod = isWithinAppsSyncGracePeriod(appsFirstSeenAt)
   const onlyProgressingSync = hasOnlyProgressingSyncAlerts(syncAlerts)
-  // Progressing overlay: no apps yet, Progressing-only sync, or incomplete/bad sync in grace window
+  // Progressing overlay: no apps yet while still being created, Progressing-only sync,
+  // or incomplete/bad sync in grace window
   const isCreatingProgressing =
-    !hasApps || onlyProgressingSync || (withinAppsGracePeriod && (hasBadSync || hasIncompleteDeployments))
+    (!hasApps && isCreating) ||
+    onlyProgressingSync ||
+    (withinAppsGracePeriod && (hasBadSync || hasIncompleteDeployments))
   appSet.specs.isCreatingProgressing = isCreatingProgressing
 
   if (!health.shouldContinue) {

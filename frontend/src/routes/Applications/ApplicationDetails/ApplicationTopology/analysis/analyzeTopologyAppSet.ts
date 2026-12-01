@@ -46,7 +46,8 @@ export const analyzeTopologyAppSet = async (
   t: TFunction,
   placements: Placement[] = [],
   hubClusterName = '',
-  secrets: Secret[] = []
+  secrets: Secret[] = [],
+  isFirstAnalysis = true
 ): Promise<void> => {
   let placementErrors: IFilteredConditionError[] = []
   let appsetErrors: IFilteredConditionError[] = []
@@ -99,9 +100,11 @@ export const analyzeTopologyAppSet = async (
   // Analyzing Repository
   /////////////////////////////////////////////
   const repositories = nodes.filter((node) => node.type === 'git')
-  repositories.forEach((repository) => {
-    repository.specs.pulse = 'spinner'
-  })
+  if (isFirstAnalysis) {
+    repositories.forEach((repository) => {
+      repository.specs.pulse = 'spinner'
+    })
+  }
   const repositoryResults = await Promise.all(
     repositories.map(async (repository) => ({
       repository,

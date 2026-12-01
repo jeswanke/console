@@ -68,15 +68,25 @@ describe('createSuggestsHealth', () => {
     },
   ]
 
-  it('shows Progressing while ApplicationSet has no apps yet (ACM-46011)', () => {
+  it('shows Progressing while ApplicationSet has no apps yet and is still being created (ACM-46011)', () => {
     const alerts: TopologyAlert[] = []
-    const appSet = createAppSetNode({ specs: { appSetApps: [] } })
+    const appSet = createAppSetNode({ specs: { appSetApps: [], isCreating: true } })
 
     const health = analyzeTopologyHealth(appSet, [])
     createSuggestsHealth(appSet, [], health, alerts, t)
 
     expect(alerts).toEqual([])
     expect(appSet.specs.isCreatingProgressing).toBe(true)
+  })
+
+  it('does not show Progressing when ApplicationSet has no apps and is no longer being created', () => {
+    const alerts: TopologyAlert[] = []
+    const appSet = createAppSetNode({ specs: { appSetApps: [], isCreating: false } })
+
+    const health = analyzeTopologyHealth(appSet, [])
+    createSuggestsHealth(appSet, [], health, alerts, t)
+
+    expect(appSet.specs.isCreatingProgressing).toBe(false)
   })
 
   it('suppresses bad-sync alert and shows Progressing within 1 minute of apps appearing', () => {
