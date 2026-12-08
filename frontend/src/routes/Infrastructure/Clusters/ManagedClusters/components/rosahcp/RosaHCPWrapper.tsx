@@ -15,6 +15,7 @@ import { createRosaHcpResourceGenerator } from './resourceGenerator/createRosaHc
 import { deriveAvailabilityZones, deriveRolesRef } from './resourceGenerator/enrichFormValues'
 import { DropdownType, RosaHCPWizard, ROSAHCPWizardData, STEP_IDS } from '@redhat-cloud-services/nxtcm-rosa-hcp-wizard'
 import { useClusterNameUniquenessCheck } from './queries/useCheckClusterNameUniqueness'
+import { useRosaHcpWizardStrings } from './useRosaHcpWizardStrings'
 import { generatePath, useLocation, useNavigate } from 'react-router'
 import { createRosaHcpCluster } from '~/lib/create-rosa-hcp-cluster'
 import * as monaco from 'monaco-editor'
@@ -33,6 +34,7 @@ const transform = (awsInfraAccounts: string[]): DropdownType[] =>
 export const RosaHCPWrapper = () => {
   const secret = useCredentialsSecrets()
   const [t] = useTranslation()
+  const rosaHcpWizardStrings = useRosaHcpWizardStrings()
 
   const navigate = useNavigate()
   const location = useLocation()
@@ -236,35 +238,29 @@ export const RosaHCPWrapper = () => {
     ]
   )
 
+  const pageTitle = t('page.header.create-cluster')
   const breadcrumbs = useMemo(() => {
     const newBreadcrumbs = [
       { text: t('Clusters'), to: NavigationPath.clusters },
       { text: t('Infrastructure'), to: NavigationPath.createCluster },
       { text: t('Control plane type - {{hcType}}', { hcType: 'AWS' }), to: NavigationPath.createAWSControlPlane },
-      { text: t('ROSA HCP') },
+      { text: pageTitle, to: NavigationPath.emptyPath },
     ]
     return newBreadcrumbs
-  }, [t])
+  }, [pageTitle, t])
 
   if (!selectedSecret) {
     return null
   }
 
   return (
-    <AcmPage
-      header={
-        <AcmPageHeader
-          title={t('Control plane type - {{hcType}}', { hcType: 'AWS' })}
-          description={t('Choose a control plane type for your cluster.')}
-          breadcrumb={breadcrumbs}
-        />
-      }
-    >
+    <AcmPage header={<AcmPageHeader title={pageTitle} breadcrumb={breadcrumbs} />}>
       <RosaHCPWizard
         wizardData={wizardData}
         resourceGenerator={resourceGenerator}
         title=""
         product="acm"
+        strings={rosaHcpWizardStrings}
         config={{ hiddenSteps: [STEP_IDS.CLUSTER_WIDE_PROXY, STEP_IDS.CLUSTER_UPDATES] }}
         onSubmitError={submitError}
         onBackToReviewStep={() => setSubmitError(false)}
