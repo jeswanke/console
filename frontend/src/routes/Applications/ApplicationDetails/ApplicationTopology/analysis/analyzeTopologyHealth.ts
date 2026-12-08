@@ -1,20 +1,33 @@
 /* Copyright Contributors to the Open Cluster Management project */
 import type { TFunction } from 'i18next'
+import type { ArgoApplication } from '~/resources'
 import type { IResource } from '../../../../../resources'
 import type { AppSetCluster, ArgoAppResource, PulseColor, TopologyNode } from '../types'
 import type { IResourcesWithStatus, TopologyAlert } from './analyzeTopology'
 import {
   createTopologyAlert,
+  getGitOpsNamespaceLabelCommand,
   type IBulletDescription,
+  isLoginEndpoint,
   TopologyAlertActionType,
   type TopologyAlertDescription,
 } from './utils'
 import { DOC_LINKS } from '~/lib/doc-util'
 
-export interface SyncAlertEntry {
+interface SyncAlertTarget {
+  server?: string
+  namespace?: string
+}
+
+export interface SyncAlertEntry extends SyncAlertTarget {
   kind: string
   healthSyncKey: string
   clusterName: string
+}
+
+const getSharedTargetValue = (targets: SyncAlertTarget[], field: keyof SyncAlertTarget): string | undefined => {
+  const value = targets[0]?.[field]
+  return value && targets.every((target) => target[field] === value) ? value : undefined
 }
 
 export interface AnalyzeTopologyHealthResult {
@@ -41,8 +54,11 @@ export const analyzeTopologyHealth = (
   const badResourceMap: Record<string, Record<string, string[]>> = {}
 
   const appSetName = appSet.name
-  const appSetApps = (appSet.specs.appSetApps ?? []) as IResourcesWithStatus[]
-  const appsetClusters = ((appSet.specs.appSetClusters ?? []) as AppSetCluster[]).map((cluster) => cluster.name)
+  const appSetApps = (appSet.specs.appSetApps ?? []) as (IResourcesWithStatus & { spec?: ArgoApplication['spec'] })[]
+  const clusters = (appSet.specs.appSetClusters ?? []) as AppSetCluster[]
+  const appsetClusters = clusters.map((cluster) => cluster.name)
+  const clusterServers = new Map(clusters.filter(({ url }) => isLoginEndpoint(url)).map(({ name, url }) => [name, url]))
+  const targetsByCluster = new Map<string, SyncAlertTarget[]>()
   const sortedClusterNames = [...appsetClusters].sort((a, b) => b.length - a.length)
   const isAppSetPullModel = Boolean(appSet.specs.isAppSetPullModel)
 
@@ -58,6 +74,14 @@ export const analyzeTopologyHealth = (
 
     const mapKey = `${clusterName}/${appName}`
     appMap[mapKey] = app
+    const destination = app.spec?.destination
+    const target = {
+      server: isLoginEndpoint(destination?.server) ? destination.server : clusterServers.get(clusterName),
+      namespace: destination?.namespace,
+    }
+    const targets = targetsByCluster.get(clusterName) ?? []
+    targets.push(target)
+    targetsByCluster.set(clusterName, targets)
 
     recordHealthSyncIssue(
       'Application',
@@ -66,7 +90,8 @@ export const analyzeTopologyHealth = (
       clusterName,
       mapKey,
       badResourceMap,
-      syncAlerts
+      syncAlerts,
+      target
     )
   })
 
@@ -82,6 +107,7 @@ export const analyzeTopologyHealth = (
         return
       }
 
+      const targets = targetsByCluster.get(clusterName) ?? []
       recordHealthSyncIssue(
         capitalizeKind(resource.kind),
         resource.health?.status,
@@ -89,7 +115,11 @@ export const analyzeTopologyHealth = (
         clusterName,
         `${clusterName}/${resource.name}`,
         badResourceMap,
-        syncAlerts
+        syncAlerts,
+        {
+          server: targets.length ? getSharedTargetValue(targets, 'server') : clusterServers.get(clusterName),
+          namespace: resource.namespace || getSharedTargetValue(targets, 'namespace'),
+        }
       )
     })
   })
@@ -195,14 +225,19 @@ export const createSuggestsHealth = (
   const { syncAlerts, appsetClusters, isAppSetPullModel, unhealthyClusterSet } = health
   const appSetApps = (appSet.specs.appSetApps as unknown[] | undefined) ?? []
   const hasApps = appSetApps.length !== 0
+  // const isCreating = Boolean(appSet.specs.isCreating)
   const appsFirstSeenAt = appSet.specs.appSetAppsFirstSeenAt as number | undefined
   const hasBadSync = syncAlerts.length > 0
   const hasIncompleteDeployments = unhealthyClusterSet.size > 0
   const withinAppsGracePeriod = isWithinAppsSyncGracePeriod(appsFirstSeenAt)
   const onlyProgressingSync = hasOnlyProgressingSyncAlerts(syncAlerts)
-  // Progressing overlay: no apps yet, Progressing-only sync, or incomplete/bad sync in grace window
+  // Progressing overlay: no apps yet while still being created, Progressing-only sync,
+  // or incomplete/bad sync in grace window
   const isCreatingProgressing =
     !hasApps || onlyProgressingSync || (withinAppsGracePeriod && (hasBadSync || hasIncompleteDeployments))
+  // (!hasApps && isCreating) ||
+  // onlyProgressingSync ||
+  // (withinAppsGracePeriod && (hasBadSync || hasIncompleteDeployments))
   appSet.specs.isCreatingProgressing = isCreatingProgressing
 
   if (!health.shouldContinue) {
@@ -278,7 +313,8 @@ const recordHealthSyncIssue = (
   clusterName: string,
   mapKey: string,
   badResourceMap: Record<string, Record<string, string[]>>,
-  syncAlerts: SyncAlertEntry[]
+  syncAlerts: SyncAlertEntry[],
+  target: SyncAlertTarget
 ): void => {
   const healthSyncKey = buildHealthSyncKey(healthStatus, syncStatus)
   if (!healthSyncKey) {
@@ -292,7 +328,7 @@ const recordHealthSyncIssue = (
     badResourceMap[kind][healthSyncKey] = []
   }
   badResourceMap[kind][healthSyncKey].push(mapKey)
-  syncAlerts.push({ kind, healthSyncKey, clusterName })
+  syncAlerts.push({ kind, healthSyncKey, clusterName, ...target })
 }
 
 const parseCompositeAppName = (
@@ -376,7 +412,11 @@ const getConsolidatedSyncStatus = (healthSyncKeys: string[]): PulseColor => {
   return status
 }
 
-const getSyncAlertSuggestionBullets = (isPullModel: boolean, t: TFunction): IBulletDescription[] =>
+const getSyncAlertSuggestionBullets = (
+  isPullModel: boolean,
+  syncAlerts: SyncAlertEntry[],
+  t: TFunction
+): IBulletDescription[] =>
   isPullModel
     ? [
         {
@@ -391,6 +431,15 @@ const getSyncAlertSuggestionBullets = (isPullModel: boolean, t: TFunction): IBul
             'If the namespace must be created by this application, add a Namespace manifest to the repository with an early sync wave'
           ),
           content: [],
+        },
+        {
+          title: t('Also make sure OpenShift GitOps can create resources in the namespace on the target cluster'),
+          command: getGitOpsNamespaceLabelCommand(
+            new Set(syncAlerts.map(({ clusterName }) => clusterName)).size === 1
+              ? getSharedTargetValue(syncAlerts, 'server')
+              : undefined,
+            getSharedTargetValue(syncAlerts, 'namespace')
+          ),
         },
       ]
     : [
@@ -427,7 +476,7 @@ const buildConsolidatedSyncDescription = (
           title: formatKindList([...kinds], t),
           content: formatClusterListContent([...clusters], t),
         },
-        ...(healthSyncKey !== 'Progressing' ? getSyncAlertSuggestionBullets(isPullModel, t) : []),
+        ...(healthSyncKey !== 'Progressing' ? getSyncAlertSuggestionBullets(isPullModel, syncAlerts, t) : []),
       ],
     }
   }
@@ -441,7 +490,7 @@ const buildConsolidatedSyncDescription = (
       }
     }),
     ...(sortedKeys.some((healthSyncKey) => healthSyncKey !== 'Progressing')
-      ? getSyncAlertSuggestionBullets(isPullModel, t)
+      ? getSyncAlertSuggestionBullets(isPullModel, syncAlerts, t)
       : []),
   ]
 

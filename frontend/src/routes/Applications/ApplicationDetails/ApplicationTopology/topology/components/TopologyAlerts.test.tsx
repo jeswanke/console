@@ -1,12 +1,15 @@
 /* Copyright Contributors to the Open Cluster Management project */
 import { render, screen, act } from '@testing-library/react'
+import i18n from 'i18next'
 import { axe } from 'jest-axe'
 import type { TopologyNode } from '../../types'
+import { missingGitOpsClusterAlert } from '../../analysis/createSuggestsPlacement'
 import { TopologyAlertActionType, type TopologyAlert } from '../../analysis/utils'
 import { TopologyAlerts } from './TopologyAlerts'
 import { clickElementWithFakeTimers } from '~/lib/test-util'
 
 jest.mock('~/lib/acm-i18next', () => ({
+  ...jest.requireActual('~/lib/acm-i18next'),
   useTranslation: () => ({
     t: (key: string) => key,
   }),
@@ -86,6 +89,58 @@ describe('TopologyAlerts', () => {
     expect(screen.getByText(`${'x'.repeat(312)}...`)).toBeInTheDocument()
     expect(screen.getByText('YAML')).toBeInTheDocument()
     expect(screen.getByText('a: 1')).toBeInTheDocument()
+  })
+
+  it('emphasizes the pull models in the missing GitOpsCluster alert', async () => {
+    const alerts: TopologyAlert[] = []
+    missingGitOpsClusterAlert(alerts, i18n.t)
+    render(<TopologyAlerts alerts={alerts} currentAlertsKey="missing-gitops-cluster" />)
+
+    await act(async () => {
+      jest.advanceTimersByTime(150)
+    })
+
+    expect(screen.getByText('Argo CD ManifestWork pull', { selector: 'strong' })).toBeInTheDocument()
+    expect(screen.getByText('Argo CD Agent pull', { selector: 'strong' })).toBeInTheDocument()
+    expect(screen.getByText('requires a GitOps operator on each remote cluster.', { exact: false })).toBeInTheDocument()
+  })
+
+  it('copies a command bullet and invokes its inline sync action', async () => {
+    const command = 'oc get deployments -n demo'
+    const node = createNode()
+    const onSyncResources = jest.fn()
+    const writeText = jest.fn().mockResolvedValue(undefined)
+    Object.assign(navigator, { clipboard: { writeText } })
+
+    render(
+      <TopologyAlerts
+        alerts={[
+          createAlert({
+            description: {
+              message: 'Sync failed',
+              bullets: [
+                { title: 'Run this command', command: [command], link: { label: 'Sync resources', syncNode: node } },
+              ],
+            },
+          }),
+        ]}
+        currentAlertsKey="command"
+        onSyncResources={onSyncResources}
+      />
+    )
+
+    await act(async () => {
+      jest.advanceTimersByTime(150)
+    })
+
+    const commandText = screen.getByText(command)
+    expect(commandText).toHaveStyle({ color: 'var(--pf-t--global--text--color--link--default)' })
+
+    await clickElementWithFakeTimers(screen.getByRole('button', { name: 'Copy to clipboard' }))
+    await clickElementWithFakeTimers(screen.getByRole('button', { name: 'Sync resources' }))
+
+    expect(writeText).toHaveBeenCalledWith(command)
+    expect(onSyncResources).toHaveBeenCalledWith(node)
   })
 
   it('sorts major alerts before non-major and red before yellow', async () => {

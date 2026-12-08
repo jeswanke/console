@@ -148,6 +148,7 @@ export const createDeploymentNode = (
     kind: string
     name: string
     cluster?: string
+    namespace?: string
     status?: string
     health?: { status?: string }
     requiresPruning?: boolean

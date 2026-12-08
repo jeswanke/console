@@ -29,13 +29,14 @@ describe('isWithinAppsSyncGracePeriod', () => {
 })
 
 describe('createSuggestsHealth', () => {
-  const outOfSyncDeployment = () =>
+  const outOfSyncDeployment = (namespace?: string) =>
     createDeploymentNode(
       [
         {
           kind: 'Deployment',
           name: 'nginx',
           cluster: CLUSTER_NAME,
+          namespace,
           status: 'OutOfSync',
           health: { status: 'Healthy' },
         },
@@ -112,24 +113,95 @@ describe('createSuggestsHealth', () => {
     expect(alerts).toHaveLength(1)
     expect(alerts[0].title).toBe('Some resources are not healthy or synced on these clusters')
     expect(alerts[0].description?.message).toBe('Status: OutOfSync')
+    expect(alerts[0].description?.bullets).not.toContainEqual(
+      expect.objectContaining({
+        title: 'Also make sure OpenShift GitOps can create resources in the namespace on the target cluster',
+      })
+    )
     expect(appSet.specs.isCreatingProgressing).toBe(false)
   })
 
-  it('shows bad-sync alert immediately when there is no first-seen timestamp', () => {
+  it.each([
+    {
+      scope: 'the deployment namespace on the target cluster',
+      clusterServer: 'https://api.spoke.example.com:6443',
+      destinationNamespace: 'app-default',
+      resourceNamespace: 'workload',
+      expectedServer: 'https://api.spoke.example.com:6443',
+      expectedNamespace: 'workload',
+    },
+    {
+      scope: 'the application destination namespace when the resource namespace is unknown',
+      clusterServer: 'https://api.spoke.example.com:6443',
+      destinationNamespace: 'workload',
+      expectedServer: 'https://api.spoke.example.com:6443',
+      expectedNamespace: 'workload',
+    },
+    {
+      scope: 'placeholders when the destination is unknown',
+      expectedServer: '<cluster-api-url>',
+      expectedNamespace: '<namespace>',
+    },
+  ])('shows pull-model namespace guidance using $scope', (testCase) => {
+    const { clusterServer, destinationNamespace, resourceNamespace, expectedServer, expectedNamespace } = testCase
     const alerts: TopologyAlert[] = []
     const appSet = createAppSetNode({
       specs: {
-        appSetApps: syncedAppSetApps('Healthy', 'Synced'),
+        appSetApps: syncedAppSetApps('Healthy', 'Synced').map((app) => ({
+          ...app,
+          spec: { destination: { namespace: destinationNamespace, server: 'https://kubernetes.default.svc' } },
+        })),
+        appSetClusters: [{ name: CLUSTER_NAME, url: clusterServer }],
         appSetAppsFirstSeenAt: undefined,
+        isAppSetPullModel: true,
       },
     })
-    const deployment = outOfSyncDeployment()
+    const deployment = outOfSyncDeployment(resourceNamespace)
     const health = analyzeTopologyHealth(appSet, [deployment])
 
     createSuggestsHealth(appSet, [deployment], health, alerts, t)
 
     expect(alerts).toHaveLength(1)
+    expect(alerts[0].description?.bullets).toContainEqual({
+      title: 'Also make sure OpenShift GitOps can create resources in the namespace on the target cluster',
+      command: [
+        `oc login '${expectedServer}' --token='<cluster-token>' &&`,
+        `  oc label namespace '${expectedNamespace}' argocd.argoproj.io/managed-by=openshift-gitops`,
+      ],
+    })
+
     expect(appSet.specs.isCreatingProgressing).toBe(false)
+  })
+
+  it('does not choose a destination for an alert spanning different clusters and namespaces', () => {
+    const alerts: TopologyAlert[] = []
+    const appSet = createAppSetNode({
+      specs: {
+        appSetApps: syncedAppSetApps('Healthy', 'Synced'),
+        appSetClusters: [
+          { name: CLUSTER_NAME, url: 'https://api.first.example.com:6443' },
+          { name: 'second', url: 'https://api.second.example.com:6443' },
+        ],
+        isAppSetPullModel: true,
+      },
+    })
+    const deployments = [
+      outOfSyncDeployment('first-workload'),
+      createDeploymentNode(
+        [{ kind: 'Deployment', name: 'nginx', cluster: 'second', namespace: 'second-workload', status: 'OutOfSync' }],
+        1
+      ),
+    ]
+
+    createSuggestsHealth(appSet, deployments, analyzeTopologyHealth(appSet, deployments), alerts, t)
+
+    expect(alerts[0].description?.bullets).toContainEqual({
+      title: 'Also make sure OpenShift GitOps can create resources in the namespace on the target cluster',
+      command: [
+        "oc login '<cluster-api-url>' --token='<cluster-token>' &&",
+        "  oc label namespace '<namespace>' argocd.argoproj.io/managed-by=openshift-gitops",
+      ],
+    })
   })
 
   it('clears Progressing and shows green pulse when there are no sync issues', () => {

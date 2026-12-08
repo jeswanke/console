@@ -58,10 +58,11 @@ describe('createSuggestsApplication', () => {
     expect(alerts[0].actions?.map((action) => action.type)).toContain(TopologyAlertActionType.launchArgo)
   })
 
-  it('creates forbidden sync alerts without actions for push model', () => {
+  it('shows namespace labeling guidance without a Sync resources action for push model', () => {
     const alerts: TopologyAlert[] = []
+    const node = createAppSetNode({ specs: { isAppSetPullModel: false } })
     createSuggestsApplication(
-      createAppSetNode(),
+      node,
       createFilteredError(
         'Failed last sync attempt to [abc]: one or more objects failed to apply, reason: secrets is forbidden: User "system:serviceaccount:openshift-gitops:argocd" cannot create resource "secrets" in API group "" in the namespace "demo" (retried 5 times).',
         { kind: 'Application' }
@@ -72,13 +73,55 @@ describe('createSuggestsApplication', () => {
 
     expect(alerts).toHaveLength(1)
     expect(alerts[0].description?.message).toBe('Sync failed: insufficient permissions to create resources in demo')
+    expect(alerts[0].description?.bullets?.[1]).toEqual({
+      title: 'Log in to the target cluster and label the namespace for OpenShift GitOps, then Sync resources',
+      command: [
+        "oc login '<cluster-api-url>' --token='<cluster-token>' &&",
+        "  oc label namespace 'demo' argocd.argoproj.io/managed-by=openshift-gitops",
+      ],
+    })
     expect(alerts[0].actions).toEqual([])
   })
 
-  it('adds view documentation action for forbidden sync alerts on pull model', () => {
+  it('suggests labeling the denied namespace for OpenShift GitOps', () => {
     const alerts: TopologyAlert[] = []
+    const error = createFilteredError(
+      'one or more objects failed to apply, reason: deployments.apps is forbidden: User "system:serviceaccount:openshift-gitops:openshift-gitops-argocd-application-controller" cannot create resource "deployments" in API group "apps" in the namespace "edwardo-1",routes.route.openshift.io is forbidden: User "system:serviceaccount:openshift-gitops:openshift-gitops-argocd-application-controller" cannot create resource "routes" in API group "route.openshift.io" in the namespace "edwardo-1",services is forbidden',
+      { kind: 'Application' }
+    )
+    const resource = { ...error.resource, spec: { destination: { server: 'https://api.spoke.example.com:6443' } } }
+    createSuggestsApplication(createAppSetNode(), { ...error, resource }, alerts, t)
+
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0].description?.bullets?.[1]?.command).toEqual([
+      "oc login 'https://api.spoke.example.com:6443' --token='<cluster-token>' &&",
+      "  oc label namespace 'edwardo-1' argocd.argoproj.io/managed-by=openshift-gitops",
+    ])
+  })
+
+  it('uses a namespace placeholder and the named cluster API for forbidden errors without a namespace', () => {
+    const alerts: TopologyAlert[] = []
+    const node = createAppSetNode({
+      specs: { appSetClusters: [{ name: 'spoke', url: 'https://api.spoke.example.com' }] },
+    })
+    const error = createFilteredError(
+      'one or more objects failed to apply, reason: services is forbidden: User "system:serviceaccount:openshift-gitops:argocd" cannot create resource "services" in API group ""',
+      { kind: 'Application' }
+    )
+    const resource = { ...error.resource, spec: { destination: { name: 'spoke' } } }
+    createSuggestsApplication(node, { ...error, resource }, alerts, t)
+
+    expect(alerts[0].description?.bullets?.[1]?.command).toEqual([
+      "oc login 'https://api.spoke.example.com' --token='<cluster-token>' &&",
+      "  oc label namespace '<namespace>' argocd.argoproj.io/managed-by=openshift-gitops",
+    ])
+  })
+
+  it('adds Sync resources and View documentation actions for forbidden sync alerts on pull model', () => {
+    const alerts: TopologyAlert[] = []
+    const node = createAppSetNode({ specs: { isAppSetPullModel: true } })
     createSuggestsApplication(
-      createAppSetNode({ specs: { isAppSetPullModel: true } }),
+      node,
       createFilteredError(
         'Failed last sync attempt to [abc]: one or more objects failed to apply, reason: secrets is forbidden: User "system:serviceaccount:openshift-gitops:argocd" cannot create resource "secrets" in API group "" in the namespace "demo" (retried 5 times).',
         { kind: 'Application' }
@@ -88,7 +131,38 @@ describe('createSuggestsApplication', () => {
     )
 
     expect(alerts).toHaveLength(1)
-    expect(alerts[0].actions?.map((action) => action.type)).toEqual([TopologyAlertActionType.openUrl])
+    expect(alerts[0].actions).toEqual([
+      { label: 'Sync resources', type: TopologyAlertActionType.syncResources, node },
+      expect.objectContaining({ label: 'View documentation', type: TopologyAlertActionType.openUrl }),
+    ])
+  })
+
+  it('suggests logging in to the spoke rather than the hub for a pull-model in-cluster destination', () => {
+    const alerts: TopologyAlert[] = []
+    const node = createAppSetNode({
+      specs: {
+        isAppSetPullModel: true,
+        appSetClusters: [
+          { name: 'local-cluster', url: 'https://api.hub.example.com' },
+          { name: 'spoke', url: 'https://api.spoke.example.com' },
+        ],
+      },
+    })
+    const error = createFilteredError(
+      'one or more objects failed to apply, reason: services is forbidden: User "system:serviceaccount:openshift-gitops:argocd" cannot create resource "services" in API group "" in the namespace "demo"',
+      { kind: 'Application' }
+    )
+    const resource = {
+      ...error.resource,
+      metadata: { ...error.resource.metadata, name: 'demo-spoke' },
+      spec: { destination: { server: 'https://kubernetes.default.svc' } },
+    }
+    createSuggestsApplication(node, { ...error, resource }, alerts, t)
+
+    expect(alerts[0].description?.bullets?.[1]?.command).toEqual([
+      "oc login 'https://api.spoke.example.com' --token='<cluster-token>' &&",
+      "  oc label namespace 'demo' argocd.argoproj.io/managed-by=openshift-gitops",
+    ])
   })
 
   it('rewrites manifest generation RPC unavailable errors', () => {

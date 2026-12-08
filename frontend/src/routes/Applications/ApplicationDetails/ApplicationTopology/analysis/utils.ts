@@ -1,5 +1,7 @@
 /* Copyright Contributors to the Open Cluster Management project */
 import type { TFunction } from 'i18next'
+import type { ReactElement } from 'react'
+import type { AppSetGenerator } from '~/resources'
 import type { IResource } from '../../../../../resources'
 import type { PulseColor, TopologyNode } from '../types'
 
@@ -22,11 +24,24 @@ export interface TopologyAlertAction {
 }
 
 export interface IBulletDescription {
-  title: string
+  title: string | ReactElement
   content?: string[]
-  /** Optional trailing link rendered after the title (e.g. documentation). */
-  link?: { label: string; url: string }
+  command?: string[]
+  link?: { label: string } & ({ url: string } | { syncNode: TopologyNode })
 }
+
+const quoteShellArgument = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`
+
+// In-cluster and proxy destinations are not external login endpoints.
+export const isLoginEndpoint = (server?: string): server is string =>
+  !!server &&
+  /^https?:\/\/(?:[\w.-]+|\[[\da-f:]+\])(?::\d+)?\/?$/i.test(server) &&
+  !/\.svc(?:\.cluster\.local)?(?=[:/]|$)/i.test(server)
+
+export const getGitOpsNamespaceLabelCommand = (server = '<cluster-api-url>', namespace = '<namespace>'): string[] => [
+  `oc login ${quoteShellArgument(server)} --token='<cluster-token>' &&`,
+  `  oc label namespace ${quoteShellArgument(namespace)} argocd.argoproj.io/managed-by=openshift-gitops`,
+]
 
 export interface TopologyAlertDescription {
   message: string
@@ -94,6 +109,35 @@ export interface IResourceCondition {
   reason?: string
   message: string
   status?: 'True' | 'False'
+}
+
+export const PLACEMENT_MATCH_LABEL = 'cluster.open-cluster-management.io/placement'
+
+/** @param generatorPath Path from spec to the generator entry, e.g. `generators.0` or `generators.0.matrix.generators.0` */
+export const getPlacementMatchLabelHighlightPath = (generatorPath: string): string =>
+  `ApplicationSet.spec.${generatorPath}.clusterDecisionResource.labelSelector.matchLabels.cluster.open-cluster-management.io/placement`
+
+export const collectReferencedPlacements = (
+  generators: AppSetGenerator[] | undefined
+): { placementName: string; generatorPath: string }[] => {
+  const referenced: { placementName: string; generatorPath: string }[] = []
+  const seen = new Set<string>()
+
+  const collectFrom = (items: AppSetGenerator[] | undefined, pathPrefix: string): void => {
+    items?.forEach((item, index) => {
+      const generatorPath = `${pathPrefix}.${index}`
+      const placementName = item.clusterDecisionResource?.labelSelector?.matchLabels?.[PLACEMENT_MATCH_LABEL]
+      if (placementName && !seen.has(placementName)) {
+        seen.add(placementName)
+        referenced.push({ placementName, generatorPath })
+      }
+      collectFrom(item.matrix?.generators, `${generatorPath}.matrix.generators`)
+      collectFrom(item.merge?.generators, `${generatorPath}.merge.generators`)
+    })
+  }
+
+  collectFrom(generators, 'generators')
+  return referenced
 }
 
 /** Determines whether a resource status condition represents an error state. */

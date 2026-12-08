@@ -3,10 +3,16 @@ import type { TFunction } from 'i18next'
 import jsYaml from 'js-yaml'
 import stringSimilarity from 'string-similarity'
 import { DOC_LINKS } from '~/lib/doc-util'
-import type { ApplicationSet } from '~/resources'
-import type { TopologyNode } from '../types'
+import type { ApplicationSet, ArgoApplication } from '~/resources'
+import { getAppTargetCluster } from '../model/topologyUtils'
+import type { AppSetCluster, TopologyNode } from '../types'
 import type { IFilteredConditionError, TopologyAlert } from './analyzeTopology'
-import { createTopologyErrorAlert, TopologyAlertActionType } from './utils'
+import {
+  createTopologyErrorAlert,
+  getGitOpsNamespaceLabelCommand,
+  isLoginEndpoint,
+  TopologyAlertActionType,
+} from './utils'
 
 const APP_PATH_DOES_NOT_EXIST_MESSAGE =
   'Failed to load target state: failed to generate manifest for source: app path does not exist'
@@ -16,8 +22,6 @@ const FAILED_SYNC_MESSAGE =
   'Failed last sync attempt to []: one or more synchronization tasks completed unsuccessfully,  (retried 5 times).'
 const NAMESPACE_NOT_FOUND_SYNC_MESSAGE =
   'Failed last sync attempt to []: one or more synchronization tasks completed unsuccessfully, reason: namespaces "NAMESPACE" not found (retried 5 times).'
-const FORBIDDEN_SYNC_MESSAGE =
-  'Failed last sync attempt to []: one or more objects failed to apply, reason: RESOURCE is forbidden: User "SERVICEACCOUNT" cannot create resource "RESOURCE" in API group "APIGROUP" in the namespace "NAMESPACE" (retried 5 times).'
 const SOURCE_REQUIRED_MESSAGE = 'either source.path, source.chart, or source.ref are required for source '
 const SIMILARITY_THRESHOLD = 0.7
 
@@ -94,28 +98,27 @@ const getNamespaceNotFoundSyncNamespace = (message: string): string | undefined 
   return match?.[1]
 }
 
-/** Strips variable sync revision, resources, and namespace so forbidden-sync errors compare consistently. */
-const normalizeForbiddenSyncMessage = (message: string): string =>
-  message
-    .replace(/Failed last sync attempt to \[[^\]]*\]/i, 'Failed last sync attempt to []')
-    .replace(
-      /reason:.*?(?=\(retried)/i,
-      'reason: RESOURCE is forbidden: User "SERVICEACCOUNT" cannot create resource "RESOURCE" in API group "APIGROUP" in the namespace "NAMESPACE" '
-    )
-    .replace(/\s+/g, ' ')
-    .trim()
-
 const isForbiddenSyncMessage = (message: string): boolean =>
   /one or more objects failed to apply/i.test(message) &&
   /is forbidden:/i.test(message) &&
-  stringSimilarity.compareTwoStrings(
-    normalizeForbiddenSyncMessage(message),
-    normalizeForbiddenSyncMessage(FORBIDDEN_SYNC_MESSAGE)
-  ) > SIMILARITY_THRESHOLD
+  /User "[^"]+" cannot create resource "[^"]+" in API group "[^"]*"(?! at the cluster scope)/i.test(message)
 
 const getForbiddenSyncNamespace = (message: string): string | undefined => {
-  const match = /in the namespace "([^"]+)"/.exec(message)
+  const match = /in the namespace "([^"]+)"/i.exec(message)
   return match?.[1]
+}
+
+const getDestinationApiServer = (node: TopologyNode, { resource }: IFilteredConditionError): string | undefined => {
+  const destination = (resource as ArgoApplication).spec?.destination
+  if (!destination) return undefined
+  if (isLoginEndpoint(destination.server)) return destination.server
+
+  const clusters = (node.specs.appSetClusters ?? []) as AppSetCluster[]
+  const target =
+    node.specs.isAppSetPullModel && destination.server === 'https://kubernetes.default.svc' ? {} : destination
+  const clusterName = getAppTargetCluster(target, clusters, resource.metadata?.name)
+  const server = clusters.find(({ name }) => name === clusterName)?.url
+  return isLoginEndpoint(server) ? server : undefined
 }
 
 /** Collapses variable source index so missing path/chart/ref errors compare consistently. */
@@ -329,6 +332,7 @@ export const createSuggestsApplication = (
       )
     } else if (isForbiddenSyncMessage(message)) {
       const namespace = getForbiddenSyncNamespace(message)
+      const server = getDestinationApiServer(node, filteredError)
       const conciseMessage = namespace
         ? t('Sync failed: insufficient permissions to create resources in {{namespace}}', { namespace })
         : t('Sync failed: insufficient permissions to create resources')
@@ -348,22 +352,26 @@ export const createSuggestsApplication = (
             : t('Argo CD lacks permission to create resources in the target namespace'),
         },
         {
-          title: t('Grant the GitOps controller service account RBAC access to the target namespace'),
+          title: t('Log in to the target cluster and label the namespace for OpenShift GitOps, then Sync resources'),
+          command: getGitOpsNamespaceLabelCommand(server, namespace),
         },
       ]
       createTopologyErrorAlert(
         suggestions,
-        [
-          ...(node.specs.isAppSetPullModel
-            ? [
-                {
-                  label: t('View documentation'),
-                  type: TopologyAlertActionType.openUrl,
-                  action: { url: DOC_LINKS.GITOPS_REGISTER },
-                },
-              ]
-            : []),
-        ],
+        node.specs.isAppSetPullModel === true
+          ? [
+              {
+                label: t('Sync resources'),
+                type: TopologyAlertActionType.syncResources,
+                node,
+              },
+              {
+                label: t('View documentation'),
+                type: TopologyAlertActionType.openUrl,
+                action: { url: DOC_LINKS.GITOPS_REGISTER },
+              },
+            ]
+          : [],
         alerts,
         forbiddenError,
         t
